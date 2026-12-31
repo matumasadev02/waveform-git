@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "waveform-git"
+version = "0.1.0"
+description = "Track-level Git workspaces for native Waveform 14 Edits"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+waveform-git = "waveform_git.cli:main"
+
+[project.gui-scripts]
+waveform-git-gui = "waveform_git.gui:main"
+
+[tool.setuptools]
+packages = ["waveform_git"]

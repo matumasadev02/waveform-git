@@ -1,0 +1,9 @@
+{
+    default_sni 127.0.0.1
+    skip_install_trust
+    auto_https disable_redirects
+}
+https://127.0.0.1 {
+    tls internal
+    reverse_proxy waveform-forgejo:3000
+}
