@@ -97,16 +97,18 @@ def api(path, token=None, method="GET", data=None, *, allowed=(200, 201, 204)):
 
 def accounts():
     names = ["mixer", "player"]
-    tokens = {}
+    tokens, passwords = {}, {}
     for name in names:
-        admin("create", "--username", name, "--email", name + "@example.invalid",
+        created = admin("create", "--username", name, "--email", name + "@example.invalid",
               "--random-password", "--must-change-password=false")
+        passwords[name] = created.decode().splitlines()[0].strip().split()[-1].strip("`'\"")
+        assert len(passwords[name]) > 8
         scope = "write:repository,write:user" if name == "mixer" else "write:repository,read:user"
         raw = admin("generate-access-token", "--username", name, "--token-name", "lab",
                     "--scopes", scope, "--raw")
         tokens[name] = raw.decode().strip().splitlines()[-1]
         assert api("/user", tokens[name])["login"] == name
-    return *names, tokens
+    return *names, tokens, passwords
 
 
 @contextmanager
@@ -148,49 +150,50 @@ def profile(ca, name):
         yield
 
 
-def login_once(stack, ca, url, name, token):
-    # Supply the throwaway token instead of opening a native prompt. The actual
-    # GCM store, subsequent reads, Git, LFS, API and erase are all exercised.
-    credential = forgejo._credential
-    def prompt(account, action, **kw):
-        if kw.get("interactive"):
-            assert action == "get" and account.host == HOST
-            return token
-        return credential(account, action, **kw)
+def login_once(stack, ca, url, name, password):
+    """Exercise actual password login, scoped issuance, credential storage and revocation."""
     def cleanup():
         with profile(ca, name):
             saved = forgejo.lookup(url)
             if saved:
-                forgejo.logout(HOST)
+                token = forgejo._credential(saved, "get")
+                forgejo.logout(saved.key, password=password)
                 assert not forgejo.lookup(url)
+                assert api("/repos/mixer/song", token, allowed=(401, 403, 404)) in (401, 403, 404)
                 try:
-                    credential(saved, "get")
+                    forgejo._credential(saved, "get")
                 except Invalid:
                     pass
                 else:
                     raise AssertionError("Test login was not erased")
+                print("Logged out and revoked", name)
+
     stack.callback(cleanup)
-    with patch.object(forgejo, "_credential", side_effect=prompt):
-        check = forgejo.connect(url, name, login=True)
+    if name == "player":
+        admin("must-change-password", name)
+        try:
+            forgejo.connect(url, name, login=True, password=password)
+        except forgejo.PasswordChangeRequired:
+            print("Initial password change required")
+        else:
+            raise AssertionError("Password change should be enforced")
+        admin("must-change-password", "--unset", name)
+    check = forgejo.connect(url, name, login=True, password=password)
     print("Forgejo", name, check.git, check.lfs)
+    old = forgejo.lookup(url)
+    token = forgejo._credential(old, "get")
+    assert old.scoped and token != password
+    assert api("/user", token, allowed=(403,)) == 403
+    assert password not in forgejo.settings_path().read_text()
     assert token not in forgejo.settings_path().read_text()
     assert check.empty if name == "mixer" else check.can_clone
     if name == "player":
         assert forgejo.connect(url, name) == check
-        print("Saved session OK")
-        # Exercise an unusable cached test token without changing a real account.
-        old = forgejo.lookup(url)
-        credential(old, "store", token=secrets.token_hex(20))
-        try:
-            forgejo.connect(url, name)
-        except Invalid as exc:
-            assert "再ログイン" in str(exc)
-        else:
-            raise AssertionError("The invalid test session was accepted")
-        with patch.object(forgejo, "_credential", side_effect=prompt):
-            assert forgejo.connect(url, name, login=True) == check
+        assert forgejo.connect(url, name, login=True, password=password) == check
         assert forgejo.lookup(url).slot != old.slot
-        print("Rejected invalid test session and reconnected")
+        assert api("/repos/mixer/song", token, allowed=(401, 403, 404)) in (401, 403, 404)
+        print("Saved session OK, previous token revoked")
+
 
 def api_git(url, suffix, data=None):
     body = None if data is None else json.dumps(data).encode()
@@ -213,7 +216,7 @@ def stats(phase):
 
 def exercise(certificate):
     stats("startup")
-    leader, player, tokens = accounts()
+    leader, player, tokens, passwords = accounts()
     print("Two local accounts ready")
     repo = "/repos/"+leader+"/song"
     url = URL+"/"+leader+"/song.git"
@@ -229,7 +232,7 @@ def exercise(certificate):
         b = base/"player"
         with as_user(leader):
             if args.gcm:
-                login_once(stack, ca, url, leader, tokens[leader])
+                login_once(stack, ca, url, leader, passwords[leader])
             a = song(base)
             team.initialize(a)
             team.set_origin(a, team.status(a), url)
@@ -251,7 +254,7 @@ def exercise(certificate):
         assert protected["enable_push_whitelist"]
         with as_user(player):
             if args.gcm:
-                login_once(stack, ca, url, player, tokens[player])
+                login_once(stack, ca, url, player, passwords[player])
             started = time.monotonic()
             team.clone(url, b)
             print("Fresh clone", round(time.monotonic()-started, 1), "seconds", verify(b)["objects"], "objects")

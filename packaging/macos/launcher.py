@@ -47,7 +47,7 @@ def main():
         print("OK: bundled Python, Tk, TLS trust store and connection window")
         return
     root.deiconify()
-
+    root.after(180, portable.open_preset, app)
     root.mainloop()
 
 

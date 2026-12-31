@@ -33,8 +33,9 @@ def main():
         messagebox.showerror("Waveform Git", str(exc), parent=root)
         root.destroy()
         return 1
-    App(root)
+    app = App(root)
     root.deiconify()
+    root.after(180, portable.open_preset, app)
     root.mainloop()
     return 0
 

@@ -32,6 +32,7 @@ def main():
             patch("tkinter.messagebox.askyesno", return_value=True) as confirm, \
             patch.object(forgejo, "settings_path", return_value=Path(folder)/"profiles.json"), \
             patch.object(forgejo, "_credential", return_value=TOKEN) as cred, \
+            patch.object(forgejo, "_issue", return_value=TOKEN) as issue, \
             patch.object(forgejo, "identity"), patch.object(forgejo, "_probe") as probe:
         probe.return_value = forgejo.Check("player", "OK", "1 WAV", True)
         with patch.object(app, "clone_song") as clone:
@@ -39,12 +40,21 @@ def main():
             view = app.connection
             view.address.set(URL)
             view.username.set("player")
+            view.password.insert(0, "fixture-value")
+            view.otp.insert(0, "123456")
+            view.address.set(URL)
+            assert not view.password.get() and not view.otp.get()
+            view.username.set("player")
+            view.password.insert(0, "fixture-value")
             confirm.return_value = False
             view.login.invoke()
-            assert not cred.called
+            assert not cred.called and not issue.called and not view.password.get()
             confirm.return_value = True
+            view.password.insert(0, "fixture-value")
             view.login.invoke()
             wait(view)
+            assert not view.password.get() and issue.call_count == 1
+            assert issue.call_args.args[1:] == ("fixture-value", "")
             assert view.fields["git"].get() == "OK" and view.use.instate(["!disabled"])
             view.address.set("https://other.example.invalid/a/song.git")
             assert not view.username.get() and view.use.instate(["disabled"])

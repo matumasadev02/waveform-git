@@ -1,5 +1,6 @@
 """Forgejo HTTPS login. Secrets live in an app-specific GCM namespace."""
-from dataclasses import asdict, dataclass
+import base64
+from dataclasses import asdict, dataclass, replace
 from http.client import HTTPSConnection, HTTPException
 import json
 import os
@@ -45,6 +46,19 @@ class Account:
     url: str
     user: str
     slot: str
+    scoped: bool = False
+
+    @property
+    def key(self):
+        return self.url.casefold() if self.scoped else self.host
+
+    @property
+    def repository(self):
+        return urlsplit(self.url).path[1:].removesuffix(".git")
+
+    @property
+    def token_name(self):
+        return "waveform-git-" + self.slot
 
     @property
     def host(self):
@@ -68,7 +82,8 @@ def accounts():
             acc = Account(**item)
             active = NAME.fullmatch(acc.user) and re.fullmatch("[0-9a-f]{32}", acc.slot)
             require(address(acc.url) == acc.url and (active or acc.user == acc.slot == ""), FORMAT)
-            result[acc.host] = acc
+            require(type(acc.scoped) is bool and acc.key not in result, FORMAT)
+            result[acc.key] = acc
         return result
     except (OSError, ValueError, TypeError, AttributeError):
         raise Invalid(f"接続設定を読み取れません。 {path}") from None
@@ -86,12 +101,20 @@ def save(profiles):
         tmp.unlink(missing_ok=True)
 
 
+def profile_for(profiles, url):
+    # Existing manually issued credentials retain their server-wide behavior.
+    host = urlsplit(url).netloc.lower().removesuffix(":443")
+    try:
+        key = address(url).casefold()
+    except Invalid:
+        return profiles.get(host)
+    return profiles.get(key, profiles.get(host))
+
+
 def lookup(url, *, for_transfer=False):
     if not url.lower().startswith("https://"):
         return None
-    parsed = urlsplit(url)
-    key = parsed.netloc.lower().removesuffix(":443")
-    account = accounts().get(key)
+    account = profile_for(accounts(), url)
     if account and not account.slot:
         require(not for_transfer, "ログアウト済みです。「Forgejo 接続設定」から再ログインしてください。")
         return None
@@ -150,35 +173,119 @@ def _credential(account, action, *, token=None, interactive=False):
         return raw.decode("ascii")
 
 
-def identity(account, token):
-    # Do not follow redirects with the Authorization header.
+class PasswordChangeRequired(Invalid):
+    pass
+
+
+def _request(account, method, path, authorization, *, data=None, otp=""):
+    """One certificate-checked request, no redirects, no automatic retries."""
+    headers = {"Authorization": authorization, "Accept": "application/json"}
+    if otp:
+        headers["X-Forgejo-OTP"] = otp
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     conn = HTTPSConnection(account.host, timeout=15, context=ssl.create_default_context())
     try:
-        conn.request("GET", "/api/v1/user", headers={"Authorization": "token " + token,
-                                                      "Accept": "application/json"})
+        conn.request(method, "/api/v1" + path, headers=headers,
+                     body=None if data is None else json.dumps(data).encode("utf8"))
         response = conn.getresponse()
-        require(response.status not in (401, 403), AUTH + " ユーザーの読み取り権限も必要です。")
-        require(response.status == 200, f"Forgejo のユーザー情報を確認できません（HTTP {response.status}）。")
-        data = json.loads(response.read(65537))
-        require(isinstance(data, dict) and str(data.get("login", "")).casefold() == account.user.casefold(),
-                "入力したユーザー名とトークンの所有者が一致しません。")
+        status = response.status
+        raw = response.read(262145)
+        if status == 204:
+            return status, {}
+        if 200 <= status < 300:
+            info = json.loads(raw)
+            require(len(raw) <= 262144 and isinstance(info, dict), "Forgejo の応答を確認できません。")
+            return status, info
+        if status == 403 and b"must change your password" in raw.lower():
+            raise PasswordChangeRequired("初回は「初回パスワード変更」から変更を済ませ、新しいパスワードでログインしてください。")
+        return status, {}
     except Invalid:
         raise
     except ssl.SSLError:
         raise Invalid("HTTPS の証明書を確認できません。サーバー名と証明書を確認してください。") from None
-    except (OSError, ValueError, HTTPException):
+    except (OSError, ValueError, HTTPException, RecursionError):
         raise Invalid("Forgejo に接続できません。" + RETRY) from None
     finally:
         conn.close()
 
 
-def logout(host):
+def _token_request(account, password, otp, *, remove=False):
+    require(account.scoped and NAME.fullmatch(account.user) and address(account.url) == account.url
+            and re.fullmatch("[a-f0-9]{32}", account.slot), FORMAT)
+    require(isinstance(password, str) and password and not any(c in password for c in "\r\n\0"),
+            "Forgejo のパスワードを入力してください。")
+    require(not otp or re.fullmatch("[0-9]{6}", otp), "二段階認証コードは数字6桁です。")
+    path = "/users/" + account.user + "/tokens"
+    auth = "Basic " + base64.b64encode((account.user + ":" + password).encode("utf8")).decode("ascii")
+    if remove:
+        return _request(account, "DELETE", path + "/" + account.token_name, auth, otp=otp)
+    owner, name = account.repository.split("/")
+    body = {"name": account.token_name, "scopes": ["write:repository"],
+            "repositories": [{"owner": owner, "name": name}]}
+    return _request(account, "POST", path, auth, data=body, otp=otp)
+
+
+def _revoke(account, password, otp):
+    try:
+        status, _ = _token_request(account, password, otp, remove=True)
+        return status in (204, 404)
+    except (Invalid, OSError):
+        return False
+
+
+def _issue(account, password, otp):
+    try:
+        status, data = _token_request(account, password, otp)
+    except PasswordChangeRequired:
+        raise
+    except Invalid as exc:
+        raise Invalid(str(exc) + " 発行状況が不明な場合は「トークン管理」で " + account.token_name + " を確認してください。") from None
+    if status == 401:
+        raise Invalid("ユーザー名とパスワードを確認してください。二段階認証を有効にした方は最新の6桁のコードも入力してください。")
+    if status == 403:
+        raise Invalid("ログインが許可されません。初回パスワード変更、二段階認証、サーバーの設定を確認してください。")
+    if status in (400, 404, 422):
+        raise Invalid("曲のURL、参加権限、Forgejo の曲別トークン対応を確認してください。")
+    if status == 429:
+        raise Invalid("しばらく待ってからログインしてください。")
+    require(status == 201, f"トークンを発行できません（HTTP {status}）。")
+    repos = data.get("repositories")
+    token = data.get("sha1")
+    if (data.get("name") != account.token_name or data.get("scopes") != ["write:repository"]
+            or not isinstance(repos, list) or len(repos) != 1 or not isinstance(repos[0], dict)
+            or str(repos[0].get("full_name", "")).casefold() != account.repository.casefold()
+            or not isinstance(token, str) or not re.fullmatch("[!-~]{1,1024}", token)):
+        revoked = _revoke(account, password, otp)
+        raise Invalid("発行結果が対象の曲と権限に一致しません。" +
+                      ("" if revoked else "「トークン管理」で " + account.token_name + " を削除してください。"))
+    return token
+
+
+def identity(account, token):
+    # A repository-specific token cannot read /user. Forgejo binds its issuance
+    # to the authenticated username, and we verify access to the requested song.
+    path = "/repos/" + account.repository if account.scoped else "/user"
+    status, data = _request(account, "GET", path, "token " + token)
+    require(status not in (401, 403), AUTH)
+    require(status == 200, f"Forgejo の接続を確認できません（HTTP {status}）。")
+    if account.scoped:
+        require(str(data.get("full_name", "")).casefold() == account.repository.casefold(),
+                "ログイン先と曲が一致しません。")
+    else:
+        require(str(data.get("login", "")).casefold() == account.user.casefold(),
+                "入力したユーザー名とトークンの所有者が一致しません。")
+
+
+def logout(key, *, password=None, otp=""):
     profiles = accounts()
-    account = profiles.pop(host, None)
+    account = profiles.get(key)
     require(account and account.slot, "このサーバーのログイン情報はありません。")
+    if password is not None:
+        require(account.scoped and _revoke(account, password, otp),
+                "失効を確認できません。パスワード・二段階認証コードを確認するか、Forgejo のトークン管理で削除してください。")
     _credential(account, "erase")
-    # Keep the URL so transfers never silently fall back to another Git identity.
-    profiles[host] = Account(account.url, "", "")
+    profiles[key] = Account(account.url, "", "", account.scoped)
     save(profiles)
 
 
@@ -204,6 +311,7 @@ class Check:
     lfs: str
     can_clone: bool = False
     empty: bool = False
+    warning: str = ""
 
 
 def _probe(url, account, report):
@@ -244,37 +352,58 @@ def _probe(url, account, report):
         return Check(account.user, message, f"音声1件を取得・照合済み（全{len(listing)}件）", can_clone=True)
 
 
-def connect(value, username, *, login=False, report=lambda field, value: None):
-    """Only a deliberate login may prompt. Keep the old account until the new one works."""
+def connect(value, username, *, login=False, password=None, otp="", report=lambda field, value: None):
+    """Issue credentials only for explicit logins. Keep the old profile on failure."""
     url = address(value)
-    host = urlsplit(url).netloc
     profiles = accounts()
-    old = profiles.get(host)
-    if old and not old.slot:
-        old = None
+    auto = password is not None
+    require(login or not auto, "ログインを選択してください。")
+    require(NAME.fullmatch(username), "Forgejo のユーザー名を確認してください。")
     if login:
-        require(NAME.fullmatch(username), "Forgejo のユーザー名を確認してください。")
-        account = Account(url, username, secrets.token_hex(16))
+        account = Account(url, username, secrets.token_hex(16), auto)
+        old = profiles.get(account.key)
+        if not auto:
+            require(url.casefold() not in profiles, "この曲はパスワードでログインしてください。")
     else:
-        require(old and old.user == username, "初回またはアカウント変更時は「ログイン」を押してください。")
-        account = Account(url, old.user, old.slot)
-    report("user", "認証画面で個人トークンを入力してください。" if login else "保存した認証情報を確認中…")
-    token = _credential(account, "get", interactive=login)
-    identity(account, token)
-    report("user", "確認済み  " + account.user)
-    if login:
-        _credential(account, "store", token=token)
-    del token
+        old = profile_for(profiles, url)
+        require(old and old.slot and old.user == username, "初回またはアカウント変更時は「ログイン」を押してください。")
+        account = replace(old, url=url)
+    report("user", "この曲専用の認証情報を発行中…" if auto else
+           "認証画面で個人トークンを入力してください。" if login else "保存した認証情報を確認中…")
+    token = _issue(account, password, otp) if auto else _credential(account, "get", interactive=login)
+    attempted = False
     try:
+        identity(account, token)
+        report("user", "確認済み  " + account.user)
+        if login:
+            attempted = True
+            _credential(account, "store", token=token)
+        del token
         result = _probe(url, account, report)
         if account != old:
-            profiles.pop(host, None)
-            profiles[host] = account
+            profiles.pop(account.key, None)
+            profiles[account.key] = account
             save(profiles)
     except Exception:
-        if login:
-            _credential(account, "erase")
+        if attempted:
+            try:
+                _credential(account, "erase")
+            except Invalid:
+                pass
+        if auto and not _revoke(account, password, otp):
+            raise Invalid("接続に失敗しました。「トークン管理」で " + account.token_name + " を削除してください。") from None
         raise
-    if login and old:
-        _credential(old, "erase")
+    if login and old and old.slot:
+        warnings = []
+        if auto and old.user.casefold() == username.casefold():
+            if not _revoke(old, password, otp):
+                warnings.append("「トークン管理」で以前の " + old.token_name + " を確認してください。")
+        elif old.scoped:
+            warnings.append("旧ユーザーのトークンは本人が Forgejo で削除してください。")
+        try:
+            _credential(old, "erase")
+        except Invalid:
+            warnings.append("以前の資格情報を端末から削除できませんでした。")
+        if warnings:
+            result = replace(result, warning=" ".join(warnings))
     return result

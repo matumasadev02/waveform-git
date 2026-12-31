@@ -41,6 +41,30 @@ def executable(env, bundle=None):
     return str(binary)
 
 
+def open_preset(app):
+    """Optional plain HTTPS song address next to a distributed app. Never log in automatically."""
+    from . import forgejo
+    from .native import Invalid
+
+    if not getattr(sys, "frozen", False):
+        return
+    exe = Path(sys.executable).resolve()
+    folder = exe.parents[3] if sys.platform == "darwin" else exe.parent
+    preset = folder / "waveform-git-url.txt"
+    try:
+        if preset.is_symlink() or not preset.is_file() or preset.stat().st_size > 1024:
+            return
+        url = forgejo.address(preset.read_text(encoding="utf-8-sig"))
+        if forgejo.lookup(url):
+            return
+    except (OSError, ValueError, Invalid):
+        return
+    app.connect()
+    if app.connection:
+        app.connection.address.set(url)
+        app.connection.entry.focus_set()
+
+
 def prepare_app():
     if os.name == "nt" and getattr(sys, "frozen", False):
         # Do not inject PyInstaller's DLLs into Git for Windows and its helpers.

@@ -45,17 +45,33 @@ class ConnectionWindow:
         ttk.Label(line, text="Forgejo ユーザー名").pack(side="left")
         self.entry = ttk.Entry(line, textvariable=self.username, width=23)
         self.entry.pack(side="left", padx=10)
-        self.token_link = ttk.Button(line, text="トークン作成ページを開く", command=self.open_tokens)
-        self.token_link.pack(side="right")
-        ttk.Label(body, text="権限はユーザーの読み取りとリポジトリの読み書きです。ログイン時に開く\n"
-                  "Git Credential Manager のパスワード欄に個人アクセストークンを入力します。",
-                  foreground="#465b72", justify="left").pack(anchor="w", pady=(3, 10))
+        self.first = ttk.Button(line, text="初回パスワード変更", command=lambda: self.open_page("/user/login"))
+        self.first.pack(side="right")
+        form = ttk.Frame(body)
+        form.pack(fill="x", pady=(4, 8))
+        ttk.Label(form, text="パスワード").pack(side="left")
+        self.password = ttk.Entry(form, width=23, show="●", exportselection=False)
+        self.password.pack(side="left", padx=(12, 8), expand=True, fill="x")
+        ttk.Label(form, text="二段階認証を使う方のみ").pack(side="left")
+        self.otp = ttk.Entry(form, width=8, show="●", exportselection=False)
+        self.otp.pack(side="right", padx=(6, 0))
+        for widget in (self.password, self.otp):
+            widget.bind("<Return>", lambda event: self.run(True))
+        self.entry.bind("<Return>", lambda event: self.password.focus_set())
+        ttk.Label(body, text="この曲専用のトークンを自動で作成し、OSの資格情報に保存します。\n"
+                  "パスワードは保存しません。初回パスワードの変更はブラウザーで行います。",
+                  foreground="#465b72", justify="left").pack(anchor="w", pady=(2, 10))
         buttons = ttk.Frame(body)
         buttons.pack(fill="x")
         self.login = ttk.Button(buttons, text="ログイン", style="Action.TButton", command=lambda: self.run(True))
         self.login.pack(side="left")
         self.test = ttk.Button(buttons, text="接続テスト", command=lambda: self.run(False))
         self.test.pack(side="left", padx=7)
+        self.token_link = ttk.Button(buttons, text="トークン管理",
+                                     command=lambda: self.open_page("/user/settings/applications"))
+        self.token_link.pack(side="left")
+        self.manual = ttk.Button(buttons, text="既存トークンで接続", command=lambda: self.run(True, manual=True))
+        self.manual.pack(side="left", padx=5)
         self.logout = ttk.Button(buttons, text="ログアウト", command=self.forget)
         self.logout.pack(side="right")
         self.progress = ttk.Progressbar(body, mode="indeterminate", length=150)
@@ -77,18 +93,26 @@ class ConnectionWindow:
         self.dismiss = ttk.Button(foot, text="閉じる", command=self.close)
         self.dismiss.pack(side="right", padx=6)
         self.address.trace_add("write", self.changed)
-        self.username.trace_add("write", self.invalidate)
+        self.username.trace_add("write", self.user_changed)
         self.changed()
         w.grab_set()
         (self.entry if self.address.get() else self.url_box).focus_set()
 
     def current(self):
         try:
-            host = urlsplit(forgejo.address(self.address.get())).netloc
+            url = forgejo.address(self.address.get())
         except Invalid:
             return None
-        profile = self.profiles.get(host)
+        profile = forgejo.profile_for(self.profiles, url)
         return profile if profile and profile.slot else None
+
+    def clear_secrets(self):
+        for widget in (self.password, self.otp):
+            widget.delete(0, "end")
+
+    def user_changed(self, *_):
+        self.clear_secrets()
+        self.invalidate()
 
     def changed(self, *_):
         profile = self.current()
@@ -107,21 +131,26 @@ class ConnectionWindow:
         stored = self.current()
         normal = "disabled" if self.busy else "normal"
         self.url_box.configure(state="disabled" if self.origin else normal)
-        for widget in (self.entry, self.login, self.token_link, self.dismiss):
+        for widget in (self.entry, self.password, self.otp, self.login, self.first, self.token_link, self.manual, self.dismiss):
             widget.configure(state=normal)
         self.login.configure(text="再ログイン" if stored else "ログイン")
         self.test.configure(state=normal if stored and stored.user == self.username.get().strip() else "disabled")
         self.logout.configure(state=normal if stored else "disabled")
         self.use.configure(state=normal if self.checked else "disabled")
 
-    def open_tokens(self):
+    def open_page(self, path):
         try:
             host = urlsplit(forgejo.address(self.address.get())).netloc
-            webbrowser.open("https://" + host + "/user/settings/applications")
+            webbrowser.open("https://" + host + path)
         except Invalid as exc:
             self.notice.set(str(exc))
 
-    def run(self, login):
+    def run(self, login, *, manual=False):
+        if self.busy:
+            return
+        password = self.password.get() if login and not manual else None
+        otp = self.otp.get().strip() if password is not None else ""
+        self.clear_secrets()
         try:
             url = forgejo.address(self.address.get())
         except Invalid as exc:
@@ -130,12 +159,23 @@ class ConnectionWindow:
         name = self.username.get().strip()
         if not forgejo.NAME.fullmatch(name):
             self.notice.set("Forgejo のユーザー名を入力してください。")
+            self.entry.focus_set()
             return
-        if login and not messagebox.askyesno(
-                "ログイン先の確認", f"{url}\n\nユーザー  {name}\n\nこのサーバーにログインしますか？\n"
-                "成功すると、このPCで同じサーバーを使う全曲のログインが切り替わります。",
-                parent=self.window, default="no"):
+        if login and not manual and not password:
+            self.notice.set("Forgejo のパスワードを入力してください。")
+            self.password.focus_set()
             return
+        if otp and (len(otp) != 6 or not otp.isascii() or not otp.isdigit()):
+            self.notice.set("二段階認証を使う場合は数字6桁のコードを入れてください。")
+            self.password.focus_set()
+            return
+        if login:
+            purpose = ("次の画面で既存の個人アクセストークンを入力します。\n同じサーバーの手動ログインが切り替わります。"
+                       if manual else "この曲専用の読み書き用トークンを作成します。\nユーザー名とパスワードをこのサーバーへ送ります。")
+            if not messagebox.askyesno(
+                    "ログイン先の確認", f"{url}\n\nユーザー  {name}\n\n{purpose}\n信頼する接続先ですか？",
+                    parent=self.window, default="no"):
+                return
         self.invalidate()
         self.pending_field = "user"
         def done(result):
@@ -146,17 +186,34 @@ class ConnectionWindow:
             self.notice.set("初回の曲を登録できます。曲の複製は初回コミット後に行ってください。" if result.empty
                             else "この曲は読み取れます。書き込み権限は送信時に確認します。" if result.can_clone
                             else "ログイン済みです。音声の取得に失敗しました。接続テストを再実行してください。")
-        self.start(lambda report: forgejo.connect(url, name, login=login, report=report), done)
+            if result.warning:
+                self.notice.set(self.notice.get() + " " + result.warning)
+        self.start(lambda report: forgejo.connect(url, name, login=login, password=password, otp=otp, report=report), done)
 
     def forget(self):
         account = self.current()
-        if account and messagebox.askyesno(
-                "ログアウト", f"{account.host}   /   {account.user}\n\nこのPCで同じサーバーを使う全曲からログアウトしますか？"
-                "\n曲のファイルは残ります。トークン自体の失効は Forgejo で行います。", parent=self.window, default="no"):
+        password = self.password.get() or None
+        otp = self.otp.get().strip()
+        self.clear_secrets()
+        if not account:
+            return
+        if not account.scoped:
+            password = None
+        if password is not None and account.user.casefold() != self.username.get().strip().casefold():
+            self.notice.set("保存済みのユーザー名に戻してからログアウトしてください。")
+            return
+        scope = account.url if account.scoped else account.host + " の手動ログイン"
+        details = ("パスワードを使い、この曲のトークンも失効します。" if password else
+                   "このPCの保存情報だけを削除します。Forgejo 側のトークンは残ります。")
+        if account.scoped and not password:
+            details += "\n同時に失効するには、キャンセルしてパスワードを入力後、ログアウトを押します。"
+        if messagebox.askyesno("ログアウト", f"{scope}   /   {account.user}\n\n{details}\nログアウトしますか？",
+                               parent=self.window, default="no"):
             def done(_):
                 self.changed()
-                self.notice.set("このアプリの保存済み認証情報を削除しました。")
-            self.start(lambda report: forgejo.logout(account.host), done)
+                self.notice.set("ログアウトしてトークンを失効しました。" if password else
+                                "保存情報を削除しました。不要なトークンは「トークン管理」で削除してください。")
+            self.start(lambda report: forgejo.logout(account.key, password=password, otp=otp), done)
 
     def start(self, task, done):
         self.busy = True
@@ -185,6 +242,8 @@ class ConnectionWindow:
                 self.info.configure(foreground="#16655b")
             except Exception as exc:
                 self.checked = None
+                if isinstance(exc, forgejo.PasswordChangeRequired):
+                    self.first.focus_set()
                 self.fields[getattr(self, "pending_field", "user")].set("確認できません")
                 self.info.configure(foreground="#a13737")
                 self.notice.set(str(exc) if isinstance(exc, Invalid) else "接続処理に失敗しました。設定と保存先を確認してください。")
@@ -200,6 +259,7 @@ class ConnectionWindow:
     def close(self):
         if self.busy:
             return
+        self.clear_secrets()
         self.window.grab_release()
         self.window.destroy()
         if isinstance(self.parent, tk.Toplevel):

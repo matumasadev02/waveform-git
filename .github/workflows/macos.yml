@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [build/macos]
-    paths: ['tests/portable_credentials.py', 'packaging/bundle_git.py', 'tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
+    paths: ['tests/test_password.py', 'tests/portable_credentials.py', 'packaging/bundle_git.py', 'tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
 
 permissions:
   contents: read
@@ -33,6 +33,8 @@ jobs:
           test "$(uname -m)" = "${{ matrix.arch }}"
           python3 -m pip install --only-binary=:all: -r packaging/macos/requirements.txt
           python3 -c 'import tkinter; print(tkinter.TclVersion)'
+      - name: Check password login and packaged Git selection
+        run: python3 -m unittest tests.test_password tests.test_portable
       - name: Build, sign and launch the archived application
         run: bash packaging/macos/build.sh
       - name: Test bundled GCM with a disposable Keychain entry
