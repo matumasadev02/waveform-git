@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import forgejo
+from . import forgejo, portable
 from .changes import delta
 from .native import Invalid, require
 from .workspace import KEY, assemble, assets, documents, dump, parse, render, verify
@@ -21,7 +21,7 @@ def git(root, *args, allowed=(0,), data=None, index=None, remote=None, account=N
     if account:
         forgejo.configure_git(env, account)
     try:
-        result = subprocess.run(["git", *args], cwd=root, input=data, capture_output=True, timeout=timeout,
+        result = subprocess.run([portable.executable(env), *args], cwd=root, input=data, capture_output=True, timeout=timeout,
                                 env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise Invalid("Git がタイムアウトしました。" + forgejo.RETRY) from None

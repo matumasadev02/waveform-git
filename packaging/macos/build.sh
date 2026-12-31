@@ -28,7 +28,8 @@ for pkg in ("pyinstaller", "certifi"):
         if file.name.lower().startswith(("license", "copying")):
             shutil.copyfile(dist.locate_file(file), out / (pkg + "-" + file.name))
 PY
-codesign --force --deep --sign - --timestamp=none "$app"
+python3 packaging/bundle_git.py "$resources"
+codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 bundle="dist/Waveform-Git-macOS-$arch.zip"
 ditto -c -k --keepParent --norsrc "$app" "$bundle"

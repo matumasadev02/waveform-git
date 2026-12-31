@@ -11,13 +11,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
+from . import portable
 from .native import Invalid, require
 from .workspace import transfer
 
 FORMAT = "専用ホストの HTTPS の曲 URL を入力してください。例　https://git.example.org/band/song.git"
 AUTH = "認証できません。接続先とトークンの有効期限・権限を確認して再ログインしてください。"
 RETRY = "接続を確認し、もう一度お試しください。手元のコミットは保持されています。"
-GCM = "Git Credential Manager を使用できません。Git for Windows のインストールをご確認ください。"
+GCM = "Git Credential Manager を使用できません。同梱版はZIPをすべて展開し直してください。"
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 
 
@@ -130,7 +131,7 @@ def _credential(account, action, *, token=None, interactive=False):
         require(re.fullmatch(r"[!-~]{1,1024}", token), AUTH)
         payload += "password=" + token + "\n"
     try:
-        result = subprocess.run(["git", "credential-manager", action], env=env,
+        result = subprocess.run([portable.executable(env), "credential-manager", action], env=env,
                                 input=(payload + "\n").encode(), capture_output=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                 timeout=180 if interactive else 25)

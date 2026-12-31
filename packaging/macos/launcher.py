@@ -2,35 +2,17 @@
 import os
 from pathlib import Path
 import ssl
-import subprocess
 import sys
 import tkinter as tk
 from tkinter import messagebox
 
 import certifi
 from waveform_git.gui import App
+from waveform_git import portable
 
 
 def setup_environment():
-    # Apps started by Finder don't normally inherit Homebrew's shell profile.
-    paths = ["/opt/homebrew/bin", "/usr/local/bin", *os.get_exec_path()]
-    os.environ["PATH"] = os.pathsep.join(dict.fromkeys(p for p in paths if p))
     os.environ.setdefault("SSL_CERT_FILE", certifi.where())
-
-
-def missing_tools():
-    missing = []
-    for name, command in (
-        ("Git", ["git", "--version"]),
-        ("Git LFS", ["git", "lfs", "version"]),
-        ("Git Credential Manager", ["git", "credential-manager", "--version"]),
-    ):
-        try:
-            subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                           check=True, timeout=12)
-        except (OSError, subprocess.SubprocessError):
-            missing.append(name)
-    return missing
 
 
 def main():
@@ -38,7 +20,14 @@ def main():
     root = tk.Tk()
     root.withdraw()
     app = App(root)
+    try:
+        portable.executable(os.environ.copy())
+    except OSError as exc:
+        messagebox.showerror("Waveform Git", str(exc), parent=root)
+        app.close()
+        return
     if sys.argv[1:] == ["--self-test"]:
+        portable.self_test()
         # Run from the final archive with a minimal PATH and disposable HOME.
         assert getattr(sys, "frozen", False)
         assert Path(certifi.where()).is_file()
@@ -59,17 +48,6 @@ def main():
         return
     root.deiconify()
 
-    def check_dependencies():
-        missing = missing_tools()
-        if missing:
-            messagebox.showwarning(
-                "Waveform Git",
-                "共有に必要なツールを確認できません。\n\n" + "\n".join(missing)
-                + "\n\nインストール後にアプリを開き直してください。ローカル編集は続行できます。",
-                parent=root,
-            )
-
-    root.after(200, check_dependencies)
     root.mainloop()
 
 

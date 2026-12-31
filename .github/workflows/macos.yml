@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [build/macos]
-    paths: ['tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
+    paths: ['packaging/bundle_git.py', 'tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
 
 permissions:
   contents: read
