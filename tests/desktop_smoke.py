@@ -1,4 +1,5 @@
 """Run explicitly with a desktop-capable Python. No player or real media is opened."""
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -23,8 +24,11 @@ def wait(app):
 
 def main():
     window = Tk()
-    window.withdraw()
+    # Aqua may defer virtual selection events on a withdrawn window.
+    if sys.platform != "darwin":
+        window.withdraw()
     app = App(window)
+    window.update()
     with patch("waveform_git.gui.messagebox.showerror") as error, \
             patch("waveform_git.gui.open_directory") as launcher, TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -45,11 +49,16 @@ def main():
         tree["children"][0]["children"][1]["props"]["start"] = 0.2
         work.write_bytes(encode(tree))
         app.rows.selection_set("t100")
-        window.update()
-        with patch.object(app, "edit_path", return_value=str(work)):
+        deadline = monotonic() + 5
+        while not app.preview.instate(["!disabled"]):
+            window.update()
+            assert monotonic() < deadline, (app.rows.selection(), app.status.get(), app.preview.state())
+            sleep(.02)
+        with patch.object(app, "edit_path", return_value=str(work)) as pick:
             app.preview.invoke()
+            pick.assert_called_once()
             wait(app)
-        assert app.pending and not error.called, error.call_args
+        assert app.pending and not error.called, (error.call_args, app.status.get(), app.detail.get())
         app.listen.invoke()
         view = app.review_window
         assert view.key == "t100"
