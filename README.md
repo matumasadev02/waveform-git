@@ -6,9 +6,18 @@ Waveform 14 のバイナリ形式の `.tracktionedit` を読み、トラック�
 
 > このリポジトリはツールのソースコード用です。曲は別のフォルダで管理し、共有には非公開のリポジトリを使ってください。最初はバックアップのある小さなコピーで試してください。
 
-[Windows で試す](#windows-で試す) ・ [共同編集](#gui-でバンドの曲を共有する) ・ [保存形式と制限](#保存形式と制限) ・ [開発](#開発)
+[同梱版の起動](#同梱版の起動) ・ [ソースから起動](#ソースから起動) ・ [共同編集](#gui-でバンドの曲を共有する) ・ [保存形式と制限](#保存形式と制限) ・ [開発](#開発)
 
-## Windows で試す
+## 同梱版の起動
+
+配布用アプリには Python、Tk、Git、Git LFS、Git Credential Manager（GCM）が入っています。利用者がこれらをインストールしたり、PC 全体の PATH を変更したりする必要はありません。曲の再生・編集には Waveform 14、共有には各自のアカウントが必要です。
+
+- **Windows x64**　ZIP を「すべて展開」し、`Waveform-Git` フォルダの `Waveform-Git.exe` を起動します。`_internal` と `portable-git` は exe と同じ場所に残します。
+- **macOS**　「この Mac について」で Apple シリコン（arm64）か Intel（x86_64）かを確認します。対応する ZIP を Finder で展開し、`Waveform Git.app` を「アプリケーション」へ移します。
+
+初回は [Forgejo に接続する](#forgejo-に接続する) から曲を複製します。更新時にはアプリを閉じて新しい場所に展開し、既存の曲フォルダを開きます。曲や作業コピーはアプリと別の場所に保管してください。
+
+## ソースから起動
 
 Git が使える場合は、PowerShell から次の手順で起動できます。
 
@@ -19,7 +28,7 @@ python -m waveform_git.gui
 ```
 
 
-Python 3.11 以降を使用してください。ダウンロードした ZIP を展開して `Start-waveform-git.cmd` をダブルクリックしても起動できます。標準ライブラリの Tkinter を使用します。CLI は Python だけで使え、ブランチ操作には Git と Git LFS が必要です。
+ソース版は Python 3.11 以降を使用してください。Windows では GitHub のソース ZIP を展開して `Start-waveform-git.cmd` をダブルクリックしても起動できます。標準ライブラリの Tkinter を使用します。ソース版でブランチ操作と音声共有を行うには Git と Git LFS、Forgejo ログインには GCM が必要です。
 
 1. **Edit を分割** でバイナリ形式の原本を選択し、曲フォルダの作成先を指定します。元の Edit と音声はそのまま残ります。分割済みなら **曲フォルダを開く** で `edit.json` のあるフォルダを選んでください。
 2. **作業用コピーを作る** で曲フォルダ内の `work` に、新しい Edit と音声を展開します。Waveform の **Projects → Open Project** でその作業フォルダを選び、一覧の **Session** を開きます。担当トラックを編集し、**File → Save edit** で保存して閉じます。`Session.tracktionedit` と隣の `base.json` は移動・改名しないでください。
@@ -28,11 +37,11 @@ Python 3.11 以降を使用してください。ダウンロードした ZIP を
 
 GUI からはオーディオと MIDI の演奏を取り込みます。バイナリの作業用 Edit では CLI の `--include-settings` でトラック設定も選べます。XML で保存された作業用 Edit は演奏のみ対象です。マスター、テンポ、ルーティングなどの変更は別途調整してください。
 
-## Forgejo に接続する（Windows）
+## Forgejo に接続する
 
 管理者向けの検証環境と、非公開リポジトリやブランチ保護の準備は [Forgejo の導入手順](deploy/forgejo/README.md) を参照してください。
 
-Waveform Git を開き、上部の **Forgejo に接続** から始めます。既に開いている曲には **Git で共有 → 共有先と送受信 → Forgejo 接続設定** を使います。専用ホスト上の Forgejo 15 LTS と Git for Windows の Git Credential Manager（GCM）を想定しています。共有先のアカウント発行と曲への招待は管理者が行います。
+Waveform Git を開き、上部の **Forgejo に接続** から始めます。既に開いている曲には **Git で共有 → 共有先と送受信 → Forgejo 接続設定** を使います。専用ホスト上の Forgejo 15 LTS と HTTPS 経由の Git Credential Manager（GCM）を想定しています。共有先のアカウント発行と曲への招待は管理者が行います。
 
 1. 管理者から受け取った曲の HTTPS URL（例 `https://git.example.org/band/song.git`）と、自分の Forgejo ユーザー名を入力します。専用ホスト直下の所有者名とリポジトリ名を指定してください。サブパス配下のサーバー、URL 内の認証情報やクエリは対象外です。
 2. **トークン作成ページを開く** でサーバー名を確かめ、ブラウザーで自分のアカウントにログインします。[Forgejo の個人アクセストークン](https://forgejo.org/docs/v15.0/user/getting-started/first-repository/)を作成します。非公開の曲にアクセスできるよう、ユーザー情報の読み取り（`read:user`）とリポジトリの読み書き（`write:repository`）を選びます。管理者権限は不要です。
@@ -42,14 +51,14 @@ Waveform Git を開き、上部の **Forgejo に接続** から始めます。�
 
 ### 再接続・ログアウト・失敗時
 
-- 通常の取得・プッシュは認証画面を開きません。次回は **接続テスト** で再確認できます。最後に選んだ曲の URL、ユーザー名、認証情報を識別するランダムな文字列を `%LOCALAPPDATA%\waveform-git\forgejo.json` に記録し、トークンは [GCM](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md) から Windows の資格情報マネージャーに保存します。
+- 通常の取得・プッシュは認証画面を開きません。次回は **接続テスト** で再確認できます。最後に選んだ曲の URL、ユーザー名、認証情報を識別するランダムな文字列を Windows の `%LOCALAPPDATA%\waveform-git\forgejo.json` または macOS の `~/.config/waveform-git/forgejo.json`（`XDG_CONFIG_HOME` 設定時はそちらを優先）に記録します。トークンは [GCM](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md) を通して Windows の資格情報マネージャーまたは macOS のキーチェーンに保存します。
 - 同一サーバー（ホスト名とポート）で使うアカウントは1つです。**再ログイン** で切り替えると同じサーバーの全曲に反映されます。Git の作者名は変わりません。**ログアウト** ではこのアプリ専用の認証情報を削除し、誤送信を防ぐためURLだけを残します。トークン自体を失効させたい場合は Forgejo で削除してください。
-- 認証期限切れや権限不足のときは **再ログイン** で新しいトークンを指定します。Git は成功して LFS が失敗した場合は Git LFS のインストール、サーバー上の素材と権限を確認し、接続テストをやり直します。接続テストが成功しても、ほかの素材がすべてそろっているかは複製時に確認します。
+- 認証期限切れや権限不足のときは **再ログイン** で新しいトークンを指定します。Git は成功して LFS が失敗した場合は ZIP の展開漏れ、サーバー上の素材と権限を確認し、接続テストをやり直します。接続テストが成功しても、ほかの素材がすべてそろっているかは複製時に確認します。
 - 通信中断時も手元のコミットは残ります。**更新** で状態を読み直し、接続を確認してから **取得する** で共有先の状態を確認します。未反映の変更を確認後に必要な分だけ再送してください。保護された `main` に送れない場合は、現在のコミットから自分の担当ブランチを新規作成して送信します。
 
 ## GUI でバンドの曲を共有する
 
-曲ごとに1つのリポジトリを使います。各自の PC に Git と Git LFS を用意し、信頼する非公開の Git LFS 対応共有先を選んでください。音声やプラグインの情報、作者名、メールアドレスなどが履歴に残ります。
+曲ごとに1つのリポジトリを使います。信頼する非公開の Git LFS 対応共有先を選んでください。音声やプラグインの情報、作者名、メールアドレスなどが履歴に残ります。
 
 ### 統合担当が最初に行うこと
 
@@ -83,7 +92,7 @@ Waveform Git を開き、上部の **Forgejo に接続** から始めます。�
 
 - **作者を設定** でメンバーごとに異なる名前とメールアドレスを登録します。この設定はその PC 上のその曲にだけ保存されます。初回の複製後に各自で設定してください。**変更と履歴** と確定前の確認欄に、次のコミットの作者が表示されます。
 - 変更した本人が自分の担当ブランチでコミットすると、後から作者を区別できます。各版の **履歴** には、その版で対象トラックを変更した直近3件のコミットの作者名、メールアドレス、日時、短いコミット ID と説明が出ます。名前は [Git に記録された作者情報](https://git-scm.com/docs/git-commit#_commit_information)です。Waveform を実際に操作した人や、共有先へ送信したアカウントは特定できません。代表者が全員分をまとめてコミットすると、通常は同じ作者として記録されます。
-- 手元の編集・コミット・ローカルブランチの統合には、オンラインのアカウントは不要です。ネット上で共有するときは各自のアカウントを非公開リポジトリに招待し、HTTPS なら Git Credential Manager、SSH なら各自の鍵を設定します。[GitHub の認証方法](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github)も参照してください。Forgejo では上の接続設定を利用できます。最初に Git と Git LFS の両方が利用できることを各 PC で確認してください。
+- 手元の編集・コミット・ローカルブランチの統合には、オンラインのアカウントは不要です。ネット上で共有するときは各自のアカウントを非公開リポジトリに招待し、HTTPS なら Git Credential Manager、SSH なら各自の鍵を設定します。[GitHub の認証方法](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github)も参照してください。Forgejo では上の接続設定を利用できます。同梱版では各 PC で最初に接続テストを実行してください。
 - 作者名とメールは自己申告です。本人確認を強めたい場合は各自で[コミット署名と検証](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification)を使えます。アプリ内で署名の有効性を検証・表示する機能はありません。
 
 ### 競合したトラックを選ぶ
@@ -197,6 +206,28 @@ waveform-git pack -o build/review-01
 - GUI と CLI の両方で、提出前に Waveform での保存を完了させ、作業中の曲フォルダに同時に書き込まないでください。既存のプロジェクトをバックアップしたうえで、Waveform での再読込・再生・再保存を小さなコピーで確認してください。
 
 ## 開発
+
+### 配布用アプリを作る
+
+各 OS のネイティブ環境で、Tk を含む Python 3.13 の仮想環境を使います。リポジトリのルートで次のコマンドを実行します。ビルド時に [Dugite Native](https://github.com/desktop/dugite-native/releases/tag/v2.56.1-1) の配布物とライセンスを取得し、[固定した SHA-256](packaging/bundle_git.py) を確認します。Git 2.56.1、Git LFS 3.8.1、GCM 2.9.1 を収録しています。
+
+**Windows x64**
+
+```powershell
+python -m pip install pyinstaller==6.22.3
+python packaging/windows/build.py
+```
+
+**macOS**（Apple シリコンと Intel はそれぞれの Mac 上で作成）
+
+```sh
+python3 -m pip install -r packaging/macos/requirements.txt
+bash packaging/macos/build.sh
+```
+
+どちらも `dist/` に ZIP を作成し、展開後の実行ファイルから Git LFS のローカル送受信と復元をテストします。macOS では [GitHub Actions](.github/workflows/macos.yml) でも両 CPU 向けのビルドと、テスト用の資格情報を使った保存・読出し・削除を実行できます。Windows 版は未署名、Mac 版はアドホック署名で Apple の公証は受けていません。再配布時は同梱ツールのライセンスを確認し、対応する Git のソースとビルド手順も併せて提供してください。
+
+### 開発環境でのテスト
 
 ```powershell
 python -m unittest discover -v
