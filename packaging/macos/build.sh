@@ -7,18 +7,18 @@ python3 packaging/macos/icon.py
 iconutil -c icns build/Waveform.iconset -o build/Waveform.icns
 python3 -m PyInstaller --noconfirm --windowed --onedir --noupx \
     --name "Waveform Git" --paths "$PWD" --target-architecture "$arch" \
-    --osx-bundle-identifier org.waveformgit.desktop --icon build/Waveform.icns \
+    --osx-bundle-identifier org.waveformgit.desktop --icon "$PWD/build/Waveform.icns" \
     --collect-data certifi --specpath build packaging/macos/launcher.py
 app="dist/Waveform Git.app"
 resources="$app/Contents/Resources"
 python3 - "$resources" <<'PY'
 from importlib.metadata import distribution
+import sysconfig
 from pathlib import Path
 import sys
 import shutil
 out = Path(sys.argv[1]) / "Notices"
 out.mkdir()
-import sysconfig
 license_file = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
 if license_file.exists():
     shutil.copyfile(license_file, out / "Python.txt")
