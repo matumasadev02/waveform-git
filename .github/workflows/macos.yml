@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [build/macos]
-    paths: ['packaging/bundle_git.py', 'tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
+    paths: ['tests/portable_credentials.py', 'packaging/bundle_git.py', 'tests/desktop_smoke.py', 'packaging/macos/**', 'waveform_git/**', '.github/workflows/macos.yml']
 
 permissions:
   contents: read
@@ -35,6 +35,8 @@ jobs:
           python3 -c 'import tkinter; print(tkinter.TclVersion)'
       - name: Build, sign and launch the archived application
         run: bash packaging/macos/build.sh
+      - name: Test bundled GCM with a disposable Keychain entry
+        run: python3 -m tests.portable_credentials "dist/Waveform Git.app/Contents/Resources/portable-git"
       - name: Exercise the desktop locally with synthetic data
         run: python3 -m tests.desktop_smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
