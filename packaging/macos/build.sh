@@ -37,7 +37,7 @@ ditto -x -k "$bundle" "$tmp"
 restored="$tmp/Waveform Git.app"
 codesign --verify --deep --strict --verbose=2 "$restored"
 exe="$restored/Contents/MacOS/Waveform Git"
-lipo -verify_arch "$arch" "$exe"
+lipo "$exe" -verify_arch "$arch"
 mkdir -p "$tmp/home"
 env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$TMPDIR" \
     LANG=en_US.UTF-8 "$exe" --self-test
